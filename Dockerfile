@@ -3,18 +3,18 @@ FROM python:3.12-slim-bookworm
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONUNBUFFERED=1 \
-    HF_HUB_ENABLE_HF_TRANSFER=1
+    PYTHONUNBUFFERED=1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# CUDA 12.8 wheels work on every driver from 525 on and support Blackwell cards like the RTX 5090
+# ComfyUI needs CUDA 13 wheels for its optimized kernels, which need a driver from 580 on,
+# so instances are only rented on machines that report CUDA 13.0 or newer
 RUN pip install \
-    torch==2.9.1+cu128 torchvision==0.24.1+cu128 torchaudio==2.9.1+cu128 \
-    --index-url https://download.pytorch.org/whl/cu128
+    torch==2.11.0+cu130 torchvision==0.26.0+cu130 torchaudio==2.11.0+cu130 \
+    --index-url https://download.pytorch.org/whl/cu130
 
 ARG COMFYUI_VERSION=v0.33.1
 RUN curl -fsSL "https://github.com/comfyanonymous/ComfyUI/archive/refs/tags/${COMFYUI_VERSION}.tar.gz" \
@@ -24,7 +24,7 @@ RUN curl -fsSL "https://github.com/comfyanonymous/ComfyUI/archive/refs/tags/${CO
 
 # The models are baked into the image, so that an instance can start working right after the
 # image has been downloaded, which is the part of the startup that vast.ai does not charge for
-RUN pip install "huggingface_hub[hf_transfer]"
+RUN pip install huggingface_hub
 ARG ANIMA_REVISION=f7382c4bf9d7ffe4ceea593a0adbb470c56dd79b
 RUN python3 -c "\
 import os, shutil; \

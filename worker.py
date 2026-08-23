@@ -164,8 +164,16 @@ def comfy_post(path: str, body: dict[str, Any], timeout: float = 60.0) -> dict[s
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        # ComfyUI answers with 400 for a workflow it cannot run, which says nothing about the
+        # instance being usable, so the client must not treat it as a failed instance
+        detail = error.read().decode(errors="replace")[:2000]
+        if error.code == 400:
+            raise BadRequestError(f"comfyui rejected the request: {detail}") from error
+        raise RuntimeError(f"comfyui answered with {error.code}: {detail}") from error
 
 
 def comfy_get(path: str, timeout: float = 60.0) -> bytes:
