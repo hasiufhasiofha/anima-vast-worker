@@ -12,7 +12,9 @@ nothing is paid for the GPU until it can actually be used.
 - `models/vae/qwen_image_vae.safetensors`
 
 The image is built by GitHub Actions and published as
-`ghcr.io/hasiufhasiofha/anima-vast-worker:latest`.
+`ghcr.io/hasiufhasiofha/anima-vast-worker:latest`. It contains ComfyUI 0.33.1 with pytorch built
+for CUDA 13, which ComfyUI wants for its optimized kernels, so instances have to run on a
+machine with a driver that supports CUDA 13 (`cuda_max_good >= 13.0` when searching offers).
 
 ## API
 
@@ -61,3 +63,10 @@ vastai create instance <offer id> \
   --disk 40 --runtype args \
   --env '-p 8288:8288 -e WORKER_TOKEN=<token> -e IDLE_TIMEOUT_SECONDS=300'
 ```
+
+Downloading the image takes about 8 minutes on a well connected machine, which vast.ai only
+charges the disk of the instance for, and the worker is ready about 40 seconds after that.
+An image of 1536x1536 pixels with 30 steps takes about 19 seconds on an RTX 5090 and about
+28 seconds on an RTX 4090.
+
+The client side of this lives in the `img` repository, in `img/generate/image/vast`.
