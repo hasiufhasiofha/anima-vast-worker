@@ -21,14 +21,42 @@ machine with a driver that supports CUDA 13 (`cuda_max_good >= 13.0` when search
 ComfyUI itself only listens on localhost. The worker exposes its own API on port `8288`, with
 every request authenticated by `Authorization: Bearer $WORKER_TOKEN`:
 
-| Endpoint        | Description                                                             |
-| --------------- | ----------------------------------------------------------------------- |
-| `GET /health`   | Worker status, `ready` turns true once ComfyUI is warmed up             |
-| `POST /generate`| `{"workflow": {...}}` in, the generated PNG out                         |
-| `POST /destroy` | Destroy this instance right away                                        |
+| Endpoint            | Description                                                          |
+| ------------------- | -------------------------------------------------------------------- |
+| `GET /health`       | Worker status, `ready` turns true once ComfyUI is warmed up           |
+| `POST /jobs`        | `{"request_id": ..., "workflow": {...}, "timeout": ...}` in, `202` and `{"job_id": ...}` out |
+| `GET /jobs/<id>`    | `200` and the PNG once the job is done, `202` while it still runs, `400`/`500` and `{"error": ...}` if it failed, `404` if the job is unknown |
+| `DELETE /jobs/<id>` | Forget a job, taking it off the ComfyUI queue if it has not started   |
+| `POST /generate`    | `{"workflow": {...}}` in, the generated PNG out, for trying things by hand |
+| `POST /destroy`     | Destroy this instance right away                                     |
 
 The workflow is passed to ComfyUI as `extra_data.extra_pnginfo.workflow`, so the generation
 parameters end up in the metadata of the returned PNG.
+
+### Why generating is split into two requests
+
+A request that waits for its image sends nothing for as long as the generation takes, and a
+connection that carries no data for minutes is closed by the NAT gateways, firewalls and port
+forwarders between a client and a rented machine. The client then sees the connection go away
+without a response — `httpx.RemoteProtocolError: Server disconnected without sending a response`,
+or a reset, or a read timeout, depending on which device gave up and how — while the GPU finishes
+an image that nobody can pick up anymore. Retrying makes it worse, because the abandoned
+generation keeps the GPU busy and the queue grows.
+
+So `POST /jobs` and `GET /jobs/<id>` both answer within moments, and nothing on the way has a
+reason to interfere. A connection that breaks anyway costs one more request:
+
+- `POST /jobs` is idempotent in its `request_id`: the same id never starts a second generation,
+  it returns the job that is already running,
+- a finished result can be picked up as often as needed until `RESULT_TTL_SECONDS` after it became
+  ready, so an answer that is lost on the way back does not lose the image,
+- `DELETE /jobs/<id>` frees a result as soon as the client has it, and takes a workflow that has
+  not started yet off the ComfyUI queue.
+
+The worker also enables TCP keepalive on every connection, so that the connection tracking of
+devices on the way does not forget an idle flow, and it answers `/health` from the moment it
+starts instead of only once ComfyUI is warmed up, so that a client can tell a worker that is
+starting up apart from one that cannot be reached.
 
 ## Self-destruction
 
@@ -53,6 +81,9 @@ rented it has gone away, even if the client cannot destroy it anymore.
 | `MAX_LIFETIME_SECONDS`      | `0`                | Self-destruct after this much uptime, 0 disables |
 | `STARTUP_TIMEOUT_SECONDS`   | `900`              | Self-destruct if ComfyUI is not ready by then |
 | `GENERATION_TIMEOUT_SECONDS`| `900`              | Time a single generation may take       |
+| `RESULT_TTL_SECONDS`        | `600`              | How long a finished image waits to be picked up |
+| `MAX_NUM_JOBS`              | `64`               | How many jobs are kept at most, `503` beyond that |
+| `REQUEST_TIMEOUT_SECONDS`   | `120`              | Timeout of a single read or write on a client connection |
 | `WARMUP`                    | `1`                | Generate a tiny image before reporting ready |
 
 ## Running an instance
